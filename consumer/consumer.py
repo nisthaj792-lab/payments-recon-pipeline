@@ -2,7 +2,13 @@ import json
 import os
 from datetime import datetime, timezone
 
+import boto3
 from confluent_kafka import Consumer, Producer
+from dotenv import load_dotenv
+
+load_dotenv()
+S3_BUCKET = os.getenv("S3_BUCKET")
+s3 = boto3.client("s3", region_name=os.getenv("AWS_REGION", "ap-southeast-2"))
 
 BOOTSTRAP_SERVERS = "localhost:9092"
 TOPIC = "payments.transactions"
@@ -58,18 +64,15 @@ def send_to_dlq(raw_value, reason):
     dlq_producer.produce(DLQ_TOPIC, value=json.dumps(payload))
     dlq_producer.poll(0)
 
-
 def write_batch(events):
     now = datetime.now(timezone.utc)
-    folder = os.path.join(
-        OUTPUT_DIR, f"date={now:%Y-%m-%d}", f"hour={now:%H}"
+    key = (
+        f"landing/date={now:%Y-%m-%d}/hour={now:%H}/"
+        f"txn_{now:%Y%m%d_%H%M%S_%f}.json"
     )
-    os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, f"txn_{now:%Y%m%d_%H%M%S_%f}.json")
-    with open(path, "w") as f:
-        for e in events:
-            f.write(json.dumps(e) + "\n")
-    print(f"Wrote {len(events)} events -> {path}")
+    body = "\n".join(json.dumps(e) for e in events)
+    s3.put_object(Bucket=S3_BUCKET, Key=key, Body=body.encode("utf-8"))
+    print(f"Wrote {len(events)} events -> s3://{S3_BUCKET}/{key}")
 
 
 if __name__ == "__main__":
